@@ -16,9 +16,12 @@ from get_ocr import FILES, MODEL_DIR
 _DETECTOR = "comic-text-detector.onnx"
 _REQUIRED = {
     "en": (_DETECTOR, "en_ppocr.onnx", "en_dict.txt"),
+    "ru": (_DETECTOR, "ru_ppocr.onnx", "ru_dict.txt"),
     "ja": (_DETECTOR, "encoder_int8.onnx", "decoder_int8.onnx", "vocab.txt"),
 }
 _SIZE = 1024
+_RU_LETTER = re.compile("[А-Яа-яЁё]")
+_HOMOGLYPHS = str.maketrans("ABCEHKMOPTXacekmoptxy", "АВСЕНКМОРТХасекмортху")
 
 
 def missing_models(language: str) -> list[str]:
@@ -121,7 +124,7 @@ def _separate_columns(region):
     return [region]
 
 
-def _english_lines(crop, mask, rows):
+def _horizontal_lines(crop, mask, rows):
     """Find boundaries between CTD line centers where the fewest letters touch."""
     # Dense lettering can have overlapping low-probability line margins.
     # Look for the inner stripe first and fall back for low-contrast scans.
@@ -166,37 +169,61 @@ def _read_line(model, dictionary, crop, stretch=1):
     return text, confidence
 
 
+def _russian_words(text):
+    """Fix look-alikes inside Cyrillic words without transliterating names."""
+    def fix(match):
+        word = match.group()
+        if _RU_LETTER.search(word):
+            candidate = word.translate(_HOMOGLYPHS)
+            if not re.search("[A-Za-z]", candidate):
+                return candidate
+        return word
+    return re.sub("[A-Za-zА-Яа-яЁё]+", fix, text)
+
+
 class Recognizer:
     """One instance per worker. Models stay in memory across pages."""
 
     def __init__(self):
-        self._detector = self._english = self._encoder = self._decoder = None
+        self._detector = self._encoder = self._decoder = None
+        self._readers = {}
 
-    def _read_english(self, crop, mask, rows, cancelled):
-        if self._english is None:
-            self._english = _session("en_ppocr.onnx")
-            letters = (MODEL_DIR / "en_dict.txt").read_text(encoding="utf-8").splitlines()
-            self._letters = ["", *letters, " "]
+    def _read_horizontal(self, crop, mask, rows, language, cancelled):
+        if language not in self._readers:
+            _, weights, dictionary = _REQUIRED[language]
+            letters = (MODEL_DIR / dictionary).read_text(encoding="utf-8").splitlines()
+            self._readers[language] = _session(weights), ["", *letters, " "]
+        model, letters = self._readers[language]
         parts, scores = [], []
-        for strip in _english_lines(np.asarray(crop), mask, rows):
+        for strip in _horizontal_lines(np.asarray(crop), mask, rows):
             if cancelled():
                 return "", 0
             # Narrow type in long captions otherwise runs out of CTC positions.
             dense = strip.shape[1] > 7 * strip.shape[0]
-            text, score = _read_line(self._english, self._letters, strip, 1.4 if dense else 1)
+            text, score = _read_line(model, letters, strip, 1.4 if dense else 1)
             if score < .93:
                 gray = cv2.cvtColor(strip, cv2.COLOR_RGB2GRAY)
                 gray = cv2.normalize(gray, None, 0, 255, cv2.NORM_MINMAX)
                 sharp = cv2.addWeighted(gray, 1.8, cv2.GaussianBlur(gray, (0, 0), 1), -.8, 0)
-                retry = _read_line(self._english, self._letters, cv2.cvtColor(sharp, cv2.COLOR_GRAY2RGB))
+                retry = _read_line(model, letters, cv2.cvtColor(sharp, cv2.COLOR_GRAY2RGB))
                 if retry[1] > score:
                     text, score = retry
+            if language == "ru":
+                # Short all-Latin readings can be misclassified handwritten
+                # Cyrillic. Accept an alternate crop only when the glyphs agree.
+                if score < .93 and text.islower() and not _RU_LETTER.search(text):
+                    alt, _ = _read_line(model, letters, strip, .8)
+                    if _RU_LETTER.search(alt) and alt.translate(_HOMOGLYPHS) == text.translate(_HOMOGLYPHS):
+                        text = alt
+                text = _russian_words(text)
             if text:
                 parts.append(text)
             scores.append(score)
-        text = re.sub(r"(?<=[a-zA-Z])[-‐] (?=[a-zA-Z])", "", " ".join(parts))
+        text = " ".join(parts)
+        if language == "en":
+            text = re.sub(r"(?<=[a-zA-Z])[-‐] (?=[a-zA-Z])", "", text)
         text = re.sub(r"\s+([,.!?])", r"\1", text)
-        if not re.search("[a-zA-Z]", text):
+        if not (_RU_LETTER.search(text) if language == "ru" else re.search("[a-zA-Z]", text)):
             return "", 0
         return text, float(np.mean(scores)) if scores else 0
 
@@ -243,7 +270,7 @@ class Recognizer:
             image = image.convert("RGB")
         regions = []
         boxes = _detect(self._detector, image)
-        if language == "en":
+        if language != "ja":
             boxes = [part for item in boxes for part in _separate_columns(item)]
         for box, detection, mask, rows in boxes:
             if cancelled():
@@ -252,7 +279,7 @@ class Recognizer:
             if language == "ja":
                 text, confidence = self._read_japanese(crop, cancelled)
             else:
-                text, confidence = self._read_english(crop, mask, rows, cancelled)
+                text, confidence = self._read_horizontal(crop, mask, rows, language, cancelled)
             if text and confidence >= .60:
                 regions.append({
                     "box": box, "source": text, "mask": mask,

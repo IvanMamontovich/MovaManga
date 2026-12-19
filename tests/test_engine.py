@@ -11,6 +11,7 @@ import pymupdf as pdf
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 import engine
+import project
 
 
 FONTS = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
@@ -19,7 +20,7 @@ CENTERS = [(390, 400), (810, 1200)]
 
 
 def _comic(path, language):
-    """Make one image-only page. The English PDF also has a digital page."""
+    """Make a scanned page, followed by a digital page for horizontal text."""
     page_image = Image.new("RGB", (1200, EDGE), "white")
     draw = ImageDraw.Draw(page_image)
     japanese = language == "ja"
@@ -36,7 +37,10 @@ def _comic(path, language):
                     cy = y + (n - (len(chars) - 1) / 2) * 60
                     draw.text((cx, cy), char, "black", font, anchor="mm")
         else:
-            text = ("Hello there!\nHow are you?", "The train is\ncoming!")[i]
+            text = {
+                "en": ("Hello there!\nHow are you?", "The train is\ncoming!"),
+                "ru": ("Привет!", "Где моя\nсестра?"),
+            }[language][i]
             draw.multiline_text((x, y), text, "black", font, anchor="mm", spacing=8, align="center")
     stream = io.BytesIO()
     page_image.save(stream, "PNG")
@@ -46,8 +50,13 @@ def _comic(path, language):
         if not japanese:
             page = doc.new_page(width=600, height=800)
             page.draw_oval((115, 310, 485, 490), color=(0, 0, 0), width=3)
-            page.insert_textbox((155, 378, 445, 433), "Good morning!", fontname="hebo",
-                                fontsize=30, align=pdf.TEXT_ALIGN_CENTER)
+            if language == "ru":
+                page.insert_textbox((145, 378, 455, 445), "Доброе утро!", fontname="ArialBold",
+                                    fontfile=str(FONTS / "arialbd.ttf"), fontsize=30,
+                                    align=pdf.TEXT_ALIGN_CENTER)
+            else:
+                page.insert_textbox((155, 378, 445, 433), "Good morning!", fontname="hebo",
+                                    fontsize=30, align=pdf.TEXT_ALIGN_CENTER)
         doc.save(path, deflate=True)
 
 
@@ -73,13 +82,14 @@ class EngineTests(unittest.TestCase):
         stats = self._run(language)
         self.assertEqual(self.source.read_bytes(), original)
         self.assertEqual(Path(stats["output"]), self.destination)
-        self.assertEqual(stats["found"], 3 if language == "en" else 2)
+        self.assertEqual(stats["found"], 2 if language == "ja" else 3)
         self.assertEqual(stats["translated"], stats["found"])
         self.assertEqual(stats["blank"], [])
         size, regions = engine.load_page(self.cache / "0.json")
         self.assertEqual(size, (1200, EDGE))
         self.assertEqual(len(regions), 2)
-        self.assertEqual(regions[0]["translation"], "Привіт! Як ти?" if language == "en" else "Доброго ранку")
+        first = {"en": "Привіт! Як ти?", "ja": "Доброго ранку", "ru": "Привіт!"}
+        self.assertEqual(regions[0]["translation"], first[language])
         self.assertRegex(regions[1]["translation"], r"[А-Яа-яІіЇїЄєҐґ]")
         self.assertIn("mask", regions[0])
         with engine.open_pdf(self.source) as before, engine.open_pdf(self.destination) as after:
@@ -130,3 +140,24 @@ class EngineTests(unittest.TestCase):
         self._verify_translation("ja")
         _, regions = engine.load_page(self.cache / "0.json")
         self.assertEqual([r["source"] for r in regions], ["おはよう", "今日はいい天気だね"])
+
+    @unittest.skipUnless((FONTS / "comicbd.ttf").exists() and (FONTS / "arialbd.ttf").exists(),
+                         "Requires Windows fonts")
+    def test_russian_scan_native_and_project(self):
+        self._verify_translation("ru")
+        _, scanned = engine.load_page(self.cache / "0.json")
+        self.assertEqual(scanned[1]["source"], "Где моя сестра?")
+        self.assertIn("сестр", scanned[1]["translation"].lower())
+        self.assertNotEqual(scanned[1]["source"], scanned[1]["translation"])
+        _, native = engine.load_page(self.cache / "1.json")
+        self.assertEqual(native[0]["source"].split(), ["Доброе", "утро!"])
+        self.assertEqual(native[0]["translation"], "Доброго ранку!")
+        self.assertNotIn("mask", native[0])
+        path = project.save(self.cache, self.source, self.destination, "auto")
+        restored = self.work / "restored"
+        restored.mkdir()
+        info = project.restore(path, restored, lambda _: None)
+        self.assertEqual(info[2], "ru")
+        self.assertEqual(info[6], 3)
+        self.cache = restored
+        self.assertEqual(self._run("ru", review=True)["translated"], 3)

@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 import traceback
 
-from engine import process, Cancelled
+from engine import process, Cancelled, SOURCE_SCRIPTS
 
 
 def status(**message):
@@ -17,7 +17,7 @@ def main():
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--work", type=Path, required=True, help="Окрема папка сеансу")
-    parser.add_argument("--lang", choices=["en", "ja"], default="en")
+    parser.add_argument("--lang", choices=tuple(SOURCE_SCRIPTS), default="en")
     parser.add_argument("--edge", type=int, default=2000)
     parser.add_argument("--font", default="auto")
     parser.add_argument("--page", nargs="+", type=int)

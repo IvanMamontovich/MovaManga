@@ -133,6 +133,7 @@ QPushButton#plain:hover {background:$hover;}
 QPushButton#plain:focus {border-color:$accent;}
 QPushButton#plain:checked, QPushButton#seg:checked {background:$selected; color:$accent_ink; border-color:$outline;}
 QPushButton#seg {padding:8px 9px;}
+QPushButton#seg[sourceLanguage] {padding:8px 3px; font-size:13px;}
 QPushButton:disabled, QPlainTextEdit:disabled, QComboBox:disabled {color:$inactive;}
 QComboBox, QSpinBox {padding:9px 10px; min-height:19px;}
 QComboBox::drop-down {width:27px; border:none;}

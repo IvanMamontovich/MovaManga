@@ -1,4 +1,4 @@
-"""English and Japanese dialogue to Ukrainian using only local model files."""
+"""English, Japanese and Russian dialogue to Ukrainian using only local files."""
 
 import os
 import re
@@ -7,7 +7,7 @@ from collections.abc import Callable
 
 from get_translation import DIRECTORY, FILES
 
-_LANGUAGES = {"en": "eng_Latn", "ja": "jpn_Jpan"}
+_LANGUAGES = {"en": "eng_Latn", "ja": "jpn_Jpan", "ru": "rus_Cyrl"}
 _TARGET = "ukr_Cyrl"
 _BATCH = 12
 
@@ -33,6 +33,25 @@ _DIALOGUE = {
         "行こう": "Ходімо", "頑張って": "Тримайся", "やった": "Ура",
         "すごい": "Ого", "大丈夫?": "Усе гаразд?", "今何時ですか": "Котра година",
     },
+    "ru": {
+        "привет": "Привіт", "здравствуй": "Привіт", "здравствуйте": "Вітаю",
+        "привет, мир": "Привіт, світе", "как дела": "Як справи",
+        "доброе утро": "Доброго ранку", "добрый день": "Добрий день",
+        "добрый вечер": "Добрий вечір", "спокойной ночи": "На добраніч",
+        "пока": "Бувай", "до свидания": "До побачення", "до завтра": "До завтра",
+        "спасибо": "Дякую", "большое спасибо": "Дуже дякую",
+        "пожалуйста": "Будь ласка", "не за что": "Нема за що", "прости": "Пробач",
+        "да": "Так", "нет": "Ні", "о нет": "О ні", "о, нет": "О ні",
+        "что": "Що", "кто": "Хто", "где": "Де", "когда": "Коли", "почему": "Чому",
+        "как тебя зовут": "Як тебе звати", "который час": "Котра година",
+        "ты в порядке": "З тобою все гаразд", "я в порядке": "Зі мною все гаразд",
+        "вот это да": "Оце так", "не может быть": "Не може бути", "не знаю": "Не знаю",
+        "стой": "Стій", "погоди": "Зачекай", "подожди": "Зачекай", "жди": "Чекай",
+        "беги": "Біжи", "быстрее": "Швидше", "скорее": "Мерщій", "сюда": "Сюди",
+        "уходи": "Іди геть", "пойдем": "Ходімо", "идем": "Ходімо", "пошли": "Ходімо",
+        "помоги": "Допоможи", "помоги мне": "Допоможи мені", "помогите": "Допоможіть",
+        "спасите": "Рятуйте", "не бойся": "Не бійся", "не двигайся": "Не рухайся",
+    },
 }
 
 
@@ -51,6 +70,12 @@ def _sentences(text: str, language: str) -> list[str]:
                       r"\1'\2", text)
         text = re.sub(r"(?i)\b(DON|DIDN|HASN|HAVEN|ISN|CAN|WON|WASN|COULDN|WOULDN|DOESN) T\b",
                       r"\1'T", text)
+    elif language == "ru":
+        # OCR and PDF extraction may join rows with either spaces or newlines.
+        # Reassemble wrapped words, preserving e.g. «кто-то» and «где-нибудь».
+        text = re.sub(r"(?i)(?<=[а-яё])(?:[-‐]\s+|\u00ad\s*)(?=([а-яё]+))",
+                      lambda m: "-" if m[1].casefold() in {"то", "либо", "нибудь", "таки"}
+                      else "", text)
     else:
         text = re.sub(r"(?<![a-zA-Z0-9])\s+|\s+(?![a-zA-Z0-9])", "", text)
     text = " ".join(text.split())
@@ -60,6 +85,8 @@ def _sentences(text: str, language: str) -> list[str]:
     # such as 見て！猫だ！ often loses its second clause.
     if language == "ja":
         boundary = r"(?<=[!?。])(?=[^!?。\s」』])"
+    elif language == "ru":
+        boundary = r"(?<=[!?])\s*(?=\w)|(?<=\.)\s+(?=\w)"
     else:
         boundary = r"(?i)(?<!\bmr\.)(?<!\bmrs\.)(?<!\bms\.)(?<!\bdr\.)(?<=[.!?])\s+(?=\w)"
     parts = []
@@ -68,6 +95,8 @@ def _sentences(text: str, language: str) -> list[str]:
             continue
         if language == "en" and part.isupper():
             part = re.sub(r"\bi\b", "I", part.capitalize())
+        elif language == "ru" and part.isupper():
+            part = part.capitalize()
         # Bound the context of unpunctuated OCR paragraphs without truncation.
         while len(part) > 320:
             end = part.rfind(" ", 160, 320)
@@ -89,6 +118,8 @@ def _short(text: str, language: str) -> str | None:
         return text
     phrases = _DIALOGUE[language]
     key = text.casefold()
+    if language == "ru":
+        key = key.replace("ё", "е")
     if key in phrases:
         return phrases[key]
     match = phrases.get(key.rstrip(".?!。"))

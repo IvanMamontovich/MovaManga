@@ -7,7 +7,7 @@ https://huggingface.co/kuanhusn/mangayaku-onnx-int8
     dmMaze/comic-text-detector (GPL-3.0).
     kha-white/manga-ocr via mayocream, quantized by kuanhusn (Apache-2.0).
 https://huggingface.co/monkt/paddleocr-onnx
-    English PP-OCRv5, PaddlePaddle (Apache-2.0).
+    English and East Slavic PP-OCRv5, PaddlePaddle (Apache-2.0).
 https://huggingface.co/sapienkit/LaMa-ONNX
     LaMa image inpainting, Suvorov et al. (Apache-2.0).
 """
@@ -17,6 +17,8 @@ from pathlib import Path
 MODEL_DIR = Path(__file__).resolve().parent / "models" / "ocr"
 MANGA = "https://huggingface.co/kuanhusn/mangayaku-onnx-int8/resolve/main/"
 PADDLE = "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/english/"
+ESLAV = ("https://huggingface.co/monkt/paddleocr-onnx/resolve/"
+         "7b02d0a30a07ba2b92ad1ff5a8941ae2c633de65/languages/eslav/")
 
 # File, source, byte count and SHA-256. Pin the contents, including dictionaries.
 FILES = {
@@ -43,6 +45,14 @@ FILES = {
     "en_dict.txt": (
         PADDLE + "dict.txt", 1416,
         "e025a66d31f327ba0c232e03f407ae8d105e1e709e7ccb3f408aa778c24e70d6",
+    ),
+    "ru_ppocr.onnx": (
+        ESLAV + "rec.onnx", 7870092,
+        "dc6bf0e855247decce214ba6dae5bc135fa0ad725a5918a7fcfb59fad6c9cdee",
+    ),
+    "ru_dict.txt": (
+        ESLAV + "dict.txt", 1663,
+        "3e95f1581557162870cacdba5af91a4c6be2890710d395b0c3c7578e7ee5e6eb",
     ),
 }
 

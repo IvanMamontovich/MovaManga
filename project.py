@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED
 
-from engine import available_path, open_pdf
+from engine import SOURCE_SCRIPTS, available_path, open_pdf
 
 
 def digest(path):
@@ -47,7 +47,7 @@ def restore(path, work, choose):
             raise ValueError("Пошкоджені параметри проєкту.")
         info = json.loads(z.read("session.json"))
         sha, lang, edge, pages = info["identity"]
-        if (info["version"] != 1 or lang not in ("ja", "en") or edge not in (1600,2000,3200)
+        if (info["version"] != 1 or lang not in SOURCE_SCRIPTS or edge not in (1600,2000,3200)
                 or info["font"] not in ("auto","comic","sans","print","serif")):
             raise ValueError("Формат проєкту не підтримується.")
         source = locate(info["source"], sha, "Знайдіть оригінал")

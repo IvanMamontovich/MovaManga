@@ -14,6 +14,12 @@ from pathlib import Path
 import pymupdf as pdf
 from PIL import Image, ImageChops
 
+SOURCE_SCRIPTS = {
+    "en": re.compile(r"[A-Za-z]"),
+    "ja": re.compile(r"[\u3040-\u30ff\u3400-\u9fff]"),
+    "ru": re.compile(r"[А-Яа-яЁё]"),
+}
+
 
 class Cancelled(Exception):
     pass
@@ -43,7 +49,7 @@ def embedded(page, size, language):
     sx, sy = width / page.rect.width, height / page.rect.height
     rot = page.rotation_matrix
     result = []
-    nonempty = r"[A-Za-z]" if language == "en" else r"[\u3040-\u30ff\u3400-\u9fff]"
+    source_script = SOURCE_SCRIPTS[language]
     for block in page.get_text("dict", flags=pdf.TEXT_PRESERVE_LIGATURES |
                               pdf.TEXT_PRESERVE_WHITESPACE)["blocks"]:
         lines = []
@@ -76,7 +82,7 @@ def embedded(page, size, language):
         for group in groups:
             face, box = group["face"], group["rect"]
             text = ("" if language == "ja" else " ").join(group["parts"])
-            if not re.search(nonempty, text):
+            if not source_script.search(text):
                 continue
             r = [max(0, math.floor(box.x0*sx)), max(0, math.floor(box.y0*sy)),
                  min(width, math.ceil(box.x1*sx)), min(height, math.ceil(box.y1*sy))]
@@ -208,7 +214,7 @@ def process(source, destination, work, language="en", edge=2000, font="auto",
     import cv2
 
     cv2.setNumThreads(2)
-    if language not in {"en", "ja"} or edge not in (1600, 2000, 2800, 3200):
+    if language not in SOURCE_SCRIPTS or edge not in (1600, 2000, 2800, 3200):
         raise ValueError("Невідомі параметри перекладу.")
     work = Path(work)
     work.mkdir(parents=True, exist_ok=True)

@@ -14,14 +14,14 @@ import recognition as ocr
 FONTS = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
 
 
-def raster_page(japanese):
+def raster_page(language):
     page = Image.new("RGB", (1370, 1890), "white")
     draw = ImageDraw.Draw(page)
     centers = [(430, 320), (1010, 900), (450, 1490)]
     for i, (x, y) in enumerate(centers):
         top = 55 + i * 590
         draw.rectangle((50, top, 1320, top + 565), fill="#4c6674", outline="black", width=9)
-        if japanese:
+        if language == "ja":
             font = ImageFont.truetype(str(FONTS / "msgothic.ttc"), 52)
             columns = (["こんにちは"], ["今日はい", "い天気だね"], ["早く行こう"])[i]
             draw.ellipse((x - 115, y - 247, x + 115, y + 247), "white", "black", 6)
@@ -33,7 +33,10 @@ def raster_page(japanese):
         else:
             face = ("comicbd.ttf", "comic.ttf", "arialbd.ttf")[i]
             font = ImageFont.truetype(str(FONTS / face), 53)
-            text = ("Hello there!\nHow are you?", "Let's go\nhome now.", "WAIT!\nARE YOU\nOKAY?")[i]
+            if language == "ru":
+                text = ("Привет!\nКак дела?", "Пойдём\nдомой.", "СТОЙ!\nТЫ КУДА?")[i]
+            else:
+                text = ("Hello there!\nHow are you?", "Let's go\nhome now.", "WAIT!\nARE YOU\nOKAY?")[i]
             draw.ellipse((x - 255, y - 170, x + 255, y + 170), "white", "black", 6)
             draw.multiline_text((x, y), text, "black", font, anchor="mm", spacing=8, align="center")
     return page
@@ -49,6 +52,10 @@ class OCRTests(unittest.TestCase):
         with patch.object(ocr, "MODEL_DIR", Path(__file__).parent / "absent"):
             self.assertIn("encoder_int8.onnx", ocr.missing_models("ja"))
             self.assertNotIn("encoder_int8.onnx", ocr.missing_models("en"))
+            self.assertIn("ru_ppocr.onnx", ocr.missing_models("ru"))
+            self.assertIn("ru_dict.txt", ocr.missing_models("ru"))
+            self.assertNotIn("ru_ppocr.onnx", ocr.missing_models("en"))
+            self.assertNotIn("en_dict.txt", ocr.missing_models("ru"))
             reader = ocr.Recognizer()
             self.assertEqual(reader.recognize(image, "ja", lambda: True), [])
             with self.assertRaises(FileNotFoundError):
@@ -67,7 +74,7 @@ class OCRTests(unittest.TestCase):
         self.assertEqual(self.reader.recognize(Image.new("L", (640, 960), 255), "en"), [])
 
     def assert_recognized(self, language, expected):
-        page = raster_page(language == "ja")
+        page = raster_page(language)
         with patch("socket.socket.connect", side_effect=AssertionError("Unexpected network access")):
             results = self.reader.recognize(page, language)
         self.assertEqual([r["source"] for r in results], expected)
@@ -84,6 +91,16 @@ class OCRTests(unittest.TestCase):
         self.assert_recognized("en", [
             "Hello there! How are you?", "Let's go home now.", "WAIT! ARE YOU OKAY?",
         ])
+
+    @unittest.skipUnless((FONTS / "comic.ttf").exists(), "Comic Sans is unavailable")
+    def test_multiline_russian(self):
+        self.assert_recognized("ru", [
+            "Привет! Как дела?", "Пойдём домой.", "СТОЙ! ТЫ КУДА?",
+        ])
+
+    def test_russian_lookalikes_and_latin_names(self):
+        self.assertEqual(ocr._russian_words("Чтo этo тakoe? Где Tom и Alice?"),
+                         "Что это такое? Где Tom и Alice?")
 
     @unittest.skipUnless((FONTS / "msgothic.ttc").exists(), "MS Gothic is unavailable")
     def test_japanese_vertical_columns(self):

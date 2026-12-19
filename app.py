@@ -18,6 +18,7 @@ from engine import load_page, save_page, open_pdf, render
 import project
 
 ROOT = Path(__file__).resolve().parent
+LANGUAGE_NAMES = {"en": "Англійська", "ja": "Японська", "ru": "Російська"}
 
 
 def layout(parent, horizontal=False, margin=0, spacing=8):
@@ -232,7 +233,9 @@ class MainWindow(QMainWindow):
         panel.addWidget(label("Налаштування", "h2"))
         panel.addSpacing(7)
         panel.addWidget(label("Мова оригіналу", "field"))
-        self.language = segmented(panel, ["Англійська", "Японська"])
+        self.language = segmented(panel, LANGUAGE_NAMES.values())
+        for i, code in enumerate(LANGUAGE_NAMES):
+            self.language.button(i).setProperty("sourceLanguage", code)
         target = label("→   Українська", "muted")
         panel.addWidget(target)
         panel.addSpacing(8)
@@ -381,7 +384,7 @@ class MainWindow(QMainWindow):
             if not self.open_source(source, confirmed=True):
                 return
             self.work, self.temp = work, temp
-            self.language.button(int(lang == "ja")).setChecked(True)
+            self.language.button(tuple(LANGUAGE_NAMES).index(lang)).setChecked(True)
             self.quality.setCurrentIndex(self.quality.findData(edge))
             self.face.setCurrentIndex(self.face.findData(face))
             self.scope.setCurrentIndex(int(pages is not None))
@@ -548,7 +551,7 @@ class MainWindow(QMainWindow):
         suffix = "_uk_edit.pdf" if self.dirty else "_uk_clean.pdf"
         name = self.source.stem + (suffix if self.result else "_uk.pdf")
         args = ["-u", str(ROOT / "worker.py"), str(self.source), str(target_dir / name),
-                "--work", str(self.work), "--lang", ("en", "ja")[self.language.checkedId()],
+                "--work", str(self.work), "--lang", self.language.checkedButton().property("sourceLanguage"),
                 "--edge", str(self.edge), "--font", self.face.currentData()]
         if self.only is not None:
             args.extend(["--page", str(self.only)])
