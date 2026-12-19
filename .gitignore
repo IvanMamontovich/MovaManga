@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+runtime/
+models/
+tmp/
+output/
+*.pdf
+*.mova
+*.exe
+.env
+.env.*
+*.log
+*.part
+.venv/
+.pytest_cache/
+.idea/
+.vscode/
