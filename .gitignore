@@ -2,9 +2,12 @@ __pycache__/
 *.pyc
 runtime/
 models/
+library/
+*.lnk
 tmp/
 output/
 *.pdf
+*.cbz
 *.mova
 *.exe
 .env

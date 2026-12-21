@@ -27,7 +27,8 @@ def button(text, fn, name="", symbol="", tip=""):
     item.setCursor(Qt.PointingHandCursor)
     if symbol:
         item.setProperty("symbol", symbol)
-        item.setIcon(icon(symbol, "white" if name == "primary" else item.palette().buttonText().color().name()))
+        role = item.palette().highlightedText() if name == "primary" else item.palette().buttonText()
+        item.setIcon(icon(symbol, role.color().name()))
     item.clicked.connect(fn)
     if tip:
         item.setToolTip(tip)
@@ -48,7 +49,7 @@ class Welcome(QFrame):
         art.setPixmap(svg(ART, 250, 150))
         layout.addWidget(art, 0, Qt.AlignCenter)
         layout.addWidget(label("Перекладіть улюблену манґу", "hero"), 0, Qt.AlignCenter)
-        sub = label("Перетягніть PDF сюди або виберіть його на комп’ютері.", "muted", True)
+        sub = label("Перетягніть сюди один PDF або кілька файлів для перекладу по черзі.", "muted", True)
         sub.setAlignment(Qt.AlignCenter)
         layout.addWidget(sub)
         layout.addSpacing(9)
@@ -91,7 +92,7 @@ class Viewer(QGraphicsView):
             a, b, c, d = item["box"]
             area = QRectF(a, b, c-a, d-b)
             self.rectangles.append(area)
-            pen = QPen(QColor("#6243ee" if i == selected else "#9792ea"))
+            pen = QPen(QColor("#cf4900" if i == selected else "#f2944e"))
             pen.setCosmetic(True)
             pen.setWidth(2 if i == selected else 1)
             if i != selected:
@@ -141,7 +142,7 @@ class Viewer(QGraphicsView):
             if self.drawing:
                 self.begin = self.mapToScene(self.pressed_at)
                 self.mark = self.scene().addRect(QRectF(self.begin, self.begin),
-                    QPen(QColor("#6546df"), 3), QBrush(QColor(101, 70, 223, 35)))
+                    QPen(QColor("#e96211"), 3), QBrush(QColor(255, 131, 43, 42)))
                 return
         super().mousePressEvent(event)
 
@@ -156,11 +157,12 @@ class Viewer(QGraphicsView):
         point = event.position().toPoint()
         if event.button() == Qt.LeftButton and self.mark is not None:
             r = self.mark.rect()
+            self.pressed_at = None
             self.set_drawing(False)
             self.drawn.emit(list(map(round, r.getCoords())) if min(r.width(), r.height()) >= 8 else [])
             return
         super().mouseReleaseEvent(event)
-        if self.pressed_at is not None and (point - self.pressed_at).manhattanLength() < 5:
+        if event.button() == Qt.LeftButton and self.pressed_at is not None and (point - self.pressed_at).manhattanLength() < 5:
             for i, box in enumerate(self.rectangles):
                 if box.adjusted(-6,-6,6,6).contains(self.mapToScene(point)):
                     self.selected.emit(i)
@@ -183,12 +185,11 @@ class Editor(QDialog):
         preview = QLabel()
         preview.setPixmap(crop)
         layout.addWidget(preview, 0, Qt.AlignCenter)
-        if item["source"]:
-            area = QScrollArea()
-            area.setWidgetResizable(True)
-            area.setWidget(label(item["source"], "muted", True))
-            area.setFixedHeight(68)
-            layout.addWidget(area)
+        layout.addWidget(label("Оригінал після розпізнавання", "field"))
+        self.original_text = QPlainTextEdit(item["source"])
+        self.original_text.setFixedHeight(64)
+        self.original_text.setPlaceholderText("Тут можна виправити текст оригіналу…")
+        layout.addWidget(self.original_text)
         layout.addWidget(label("Українською", "field"))
         self.edit = QPlainTextEdit(item["translation"])
         self.edit.setFixedHeight(126)
@@ -197,6 +198,9 @@ class Editor(QDialog):
         self.skip = QCheckBox("Залишити оригінал")
         self.skip.setChecked(not item.get("enabled", True))
         layout.addWidget(self.skip)
+        self.remember = QCheckBox("Запам’ятати цю пару для серії")
+        self.remember.setToolTip("Використовувати перевірену репліку в наступних перекладах цієї серії")
+        layout.addWidget(self.remember)
         actions = QHBoxLayout()
         actions.addStretch()
         actions.addWidget(button("Скасувати", self.reject))
@@ -206,7 +210,9 @@ class Editor(QDialog):
 
         def valid():
             self.edit.setEnabled(not self.skip.isChecked())
+            self.remember.setEnabled(bool(self.original_text.toPlainText().strip()) and not self.skip.isChecked())
             save.setEnabled(bool(self.edit.toPlainText().strip()) or self.skip.isChecked())
+        self.original_text.textChanged.connect(valid)
         self.edit.textChanged.connect(valid)
         self.skip.toggled.connect(valid)
         valid()

@@ -1,7 +1,8 @@
-"""PDF pipeline. No network clients, no external services and no system OCR."""
+"""PDF pipeline. OCR and rendering stay local in every mode."""
 from __future__ import annotations
 
 import base64
+from contextlib import ExitStack
 import hashlib
 import io
 import json
@@ -13,6 +14,7 @@ from pathlib import Path
 
 import pymupdf as pdf
 from PIL import Image, ImageChops
+from adaptive import ADAPTIVE, MODES
 
 SOURCE_SCRIPTS = {
     "en": re.compile(r"[A-Za-z]"),
@@ -111,7 +113,8 @@ def save_page(path, image_size, regions):
     """Serialize review data without copying page images or using pickle."""
     packed = []
     for r in regions:
-        item = {k: r[k] for k in ("source", "translation", "family", "bold", "italic", "enabled")
+        item = {k: r[k] for k in ("source", "translation", "family", "bold", "italic", "enabled",
+                                 "needs_review", "ocr_alternative")
                 if k in r}
         item["box"] = list(map(int, r["box"]))
         if "confidence" in r:
@@ -206,15 +209,53 @@ def publish(doc, destination, stop):
         tmp.unlink(missing_ok=True)
 
 
+def _prepare_quality(doc, numbers, work, language, edge, recognizer, adaptive, report, cancelled):
+    """Keep only dialogue in RAM. Reuse masks from disk for final lettering."""
+    from contextual import Stopped
+    groups = {}
+    positions = {pg:i for i,pg in enumerate(numbers)}
+    def progress(pg, step, label):
+        if cancelled():
+            raise Cancelled
+        report(page=pg+1,current=positions[pg],total=len(numbers),translated=0,
+               phase=step,phases=6,stage=f"{step+1}/6 · {label}")
+    for pg in numbers:
+        progress(pg, 0, "Розпізнаю текст")
+        if (work / f"{pg}.json").exists():
+            continue
+        image = render(doc[pg], edge)
+        regions = detect(doc[pg], image, language, recognizer, cancelled)
+        if cancelled():
+            raise Cancelled
+        save_page(work / f"{pg}.ocr", image.size, regions)
+        groups[pg] = [r["source"] for r in regions]
+    try:
+        completed = adaptive.quality(groups, progress)
+    except Stopped:
+        raise Cancelled from None
+    for pg, results in completed.items():
+        if cancelled():
+            raise Cancelled
+        path = work / f"{pg}.ocr"
+        size, regions = load_page(path)
+        for index,(region,text) in enumerate(zip(regions,results,strict=True)):
+            region["translation"] = text
+            if index in adaptive.flags.get(pg, ()):
+                region["needs_review"] = True
+        save_page(work / f"{pg}.json",size,regions)
+        path.unlink()
+
+
 def process(source, destination, work, language="en", edge=2000, font="auto",
-            pages=None, report=lambda **kw: None, cancelled=lambda: False, review=False):
+            pages=None, report=lambda **kw: None, cancelled=lambda: False, review=False,
+            mode="fast", series_name=""):
     from lettering import typeset
     from recognition import Recognizer, missing_models
     from translation import Translator, missing_models as missing_translation
     import cv2
 
     cv2.setNumThreads(2)
-    if language not in SOURCE_SCRIPTS or edge not in (1600, 2000, 2800, 3200):
+    if mode not in MODES or language not in SOURCE_SCRIPTS or edge not in (1600, 2000, 2800, 3200):
         raise ValueError("Невідомі параметри перекладу.")
     work = Path(work)
     work.mkdir(parents=True, exist_ok=True)
@@ -226,20 +267,42 @@ def process(source, destination, work, language="en", edge=2000, font="auto",
         raise ValueError("Оригінал або параметри змінилися. Відкрийте PDF ще раз.")
     identity.write_text(signature)
     if not review:
+        mode_file = work / "mode.txt"
+        if mode_file.exists() and mode_file.read_text("utf8") != mode:
+            raise ValueError("Для іншого режиму перекладу відкрийте PDF ще раз.")
+        mode_file.write_text(mode, "utf8")
         absent = missing_models(language) + missing_translation()
         if absent:
             raise FileNotFoundError("Немає локальних моделей. Виконайте Setup.ps1.\n" + ", ".join(absent))
-        recognizer, translator = Recognizer(), Translator()
+        recognizer, translator = Recognizer(multipass=mode in ADAPTIVE), Translator()
     found = translated = 0
     blank = []
-    with open_pdf(source) as doc:
+    memory = contextual = None
+    records = {}
+    with ExitStack() as stack:
+        doc = stack.enter_context(open_pdf(source))
+        if series_name or (mode != "fast" and not review):
+            from series import Memory, guess
+            memory = Memory(series_name or guess(Path(source)))
+        if mode != "fast" and not review:
+            from contextual import ContextTranslator, Stopped
+            if mode in ADAPTIVE:
+                from adaptive import Adaptive
+                contextual = Adaptive(mode, memory, digest, language, cancelled)
+            else:
+                contextual = ContextTranslator(memory, digest, cancelled)
+            stack.callback(contextual.close)
         numbers = range(len(doc)) if pages is None else pages
+        quality = mode == "quality" and not review
+        if quality:
+            _prepare_quality(doc,numbers,work,language,edge,recognizer,contextual,report,cancelled)
         for position, i in enumerate(numbers):
             if cancelled():
                 raise Cancelled
             def stage(label):
-                report(page=i+1, current=position, total=len(numbers), stage=label,
-                       translated=translated)
+                report(page=i+1, current=position, total=len(numbers),
+                       stage=f"6/6 · {label}" if quality else label, translated=translated,
+                       **({"phase":5,"phases":6} if quality else {}))
             stage("Відкриваю сторінку")
             page = doc[i]
             image = render(page, edge)
@@ -256,17 +319,26 @@ def process(source, destination, work, language="en", edge=2000, font="auto",
                 if cancelled():
                     raise Cancelled
                 if regions:
-                    stage("Перекладаю українською")
-                    texts = translator.translate([r["source"] for r in regions], language,
-                                                 cancelled=cancelled)
+                    originals = [r["source"] for r in regions]
+                    if contextual:
+                        try:
+                            texts = contextual.translate(originals, language, i, stage)
+                        except Stopped:
+                            raise Cancelled from None
+                    else:
+                        stage("Перекладаю українською")
+                        texts = translator.translate(originals, language, cancelled=cancelled)
                     if cancelled():
                         raise Cancelled
-                    for region, text in zip(regions, texts, strict=True):
+                    for index, (region, text) in enumerate(zip(regions, texts, strict=True)):
                         region["translation"] = text.strip() if text else ""
+                        if mode in ADAPTIVE and index in contextual.flags.get(i, ()):
+                            region["needs_review"] = True
                 save_page(cache, image.size, regions)
             found += len(regions)
             active = [r for r in regions if r.get("enabled", True) and r["translation"].strip()
                       and r["translation"].strip() != r["source"].strip()]
+            records[i] = [(r["source"], r["translation"]) for r in active]
             if active:
                 stage("Вписую репліки")
                 result = typeset(image, regions, font=font)
@@ -280,5 +352,20 @@ def process(source, destination, work, language="en", edge=2000, font="auto",
             raise Cancelled
         report(stage="Записую PDF", current=len(numbers), total=len(numbers),
                translated=translated)
+        destination = Path(destination)
+        destination.parent.mkdir(exist_ok=True, parents=True)
         path = publish(doc, destination, cancelled)
-    return dict(output=str(path), found=found, translated=translated, blank=blank)
+    stats = dict(output=str(path), found=found, translated=translated, blank=blank)
+    if contextual:
+        stats.update(fallback=contextual.fallback, unresolved=contextual.unresolved,
+                     model_error=contextual.model_error)
+        if mode in ADAPTIVE:
+            stats.update(contextual.stats())
+    if memory:
+        try:
+            memory.commit(digest, Path(source).name, records,
+                          contextual.terms if contextual else {},
+                          " ".join(contextual.summaries)[-900:] if contextual else "")
+        except Exception as exc:
+            stats["memory_error"] = str(exc)
+    return stats

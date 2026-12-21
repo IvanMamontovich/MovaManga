@@ -73,6 +73,92 @@ class OCRTests(unittest.TestCase):
     def test_empty_page(self):
         self.assertEqual(self.reader.recognize(Image.new("L", (640, 960), 255), "en"), [])
 
+    def test_multipass_maps_coordinates_and_rejects_merged_and_clipped_boxes(self):
+        image = Image.new("RGB", (2000, 1400))
+        reader = ocr.Recognizer(multipass=True)
+        reader._detector = object()
+        full = [
+            {"box": [180, 100, 260, 170], "source": "FIRST", "confidence": .89},
+            {"box": [180, 195, 260, 250], "source": "LAST", "confidence": .85},
+        ]
+        left = [
+            {"box": [170, 100, 265, 251], "source": "FIRST LAST", "confidence": .98},
+            {"box": [1100, 10, 1120, 50], "source": "CUT", "confidence": .97},
+        ]
+        right = [{"box": [150, 120, 190, 170], "source": "SECOND", "confidence": .86}]
+        with patch.object(ocr, "missing_models", return_value=[]), \
+                patch.object(reader, "_scan", side_effect=[full, left, right]) as scan:
+            regions = reader.recognize(image, "en")
+        self.assertEqual([call.args[0].size for call in scan.call_args_list],
+                         [(2000, 1400), (1120, 1400), (1120, 1400)])
+        self.assertEqual([r["source"] for r in regions], ["FIRST", "SECOND", "LAST"])
+        self.assertEqual(regions[1]["box"], [1030, 120, 1070, 170])
+        self.assertTrue(regions[1]["recovered"])
+
+    def test_multipass_preserves_mask_and_alternative(self):
+        mask = np.full((40, 40), 255, np.uint8)
+        full = [{"box": [30, 30, 70, 70], "source": "HO", "mask": mask, "confidence": .85}]
+        tiles = [{"box": [28, 27, 70, 71], "source": "NYO HO", "confidence": .95}]
+        [chosen] = ocr._combine(full, tiles, "en")
+        self.assertEqual(chosen["source"], "NYO HO")
+        self.assertEqual(chosen["ocr_alternative"], "HO")
+        self.assertEqual(chosen["box"], [30, 30, 70, 70])
+        self.assertIs(chosen["mask"], mask)
+
+    def test_separate_stacked_dialogue_only_across_blank_space(self):
+        ink = np.zeros((180, 80), np.uint8)
+        lines = np.zeros_like(ink)
+        for y in (20, 40, 60, 130, 150):
+            ink[y-6:y+7, 10:60] = lines[y-3:y+4, 15:55] = 255
+        region = ([100, 200, 180, 380], .95, ink, lines)
+        parts = ocr._stacked(region)
+        self.assertEqual(len(parts), 2)
+        self.assertLess(parts[0][0][3], parts[1][0][1])
+        for (x, y, a, b), _, mask, rows in parts:
+            self.assertEqual(mask.shape, (b-y, a-x))
+            np.testing.assert_array_equal(mask, ink[y-200:b-200, x-100:a-100])
+            np.testing.assert_array_equal(rows, lines[y-200:b-200, x-100:a-100])
+        ink[92:99, 10:60] = 255
+        self.assertEqual(len(ocr._stacked(region)), 1)
+
+    def test_digits_require_context_and_ordinals_require_confirmation(self):
+        self.assertEqual(ocr._digits("2ND BRD 5TH 15OKM 1851", "2ND 3RD STH 150KM 18S1"),
+                         "2ND 3RD 5TH 150KM 1851")
+        self.assertEqual(ocr._digits("0O ID12O AND BRD $5O0,000"), "0O ID12O AND BRD $500,000")
+
+    def test_faint_row_and_colour_beyond_mask(self):
+        # A low-scoring first line has a hyphen beyond the original ink mask.
+        paper = np.full((70, 114, 3), (255, 237, 135), dtype=np.uint8)
+        mask = np.zeros(paper.shape[:2], np.uint8)
+        rows = np.zeros_like(mask)
+        mask[6:30, 8:80] = mask[37:61, 20:90] = 220
+        rows[15:22, 12:76], rows[43:55, 22:85] = 100, 235
+        paper[mask > 0] = (220, 48, 36)
+        paper[16:21, 86:98] = (220, 48, 36)
+        original = mask.copy()
+        strips = list(ocr._horizontal_lines(paper, mask, rows))
+        self.assertEqual(len(strips), 2)
+        self.assertEqual(np.count_nonzero(strips[0][:, :, 1] < 80), 24 * 72 + 5 * 12)
+        np.testing.assert_array_equal(mask, original)
+
+    def test_recover_unboxed_lines_without_duplicates_or_art(self):
+        ink = np.zeros((600, 500), np.uint8)
+        rows = np.zeros_like(ink)
+        for x, y, w in [(145, 75, 36), (121, 105, 80), (250, 225, 125)]:
+            ink[y-3:y+19, x-6:x+w+6] = 245
+            rows[y:y+16, x:x+w] = 250
+        rows[380:390, 105:180] = 255  # rule without ink
+        ink[415:460, 110:136] = rows[415:460, 110:136] = 255  # vertical mark
+        known = [([238, 210, 390, 255], .91, None, None)]
+        recovered = list(ocr._unboxed_lines(ink, rows, known))
+        self.assertEqual(len(recovered), 1)
+        (x, y, a, b), _, mask, line_map = recovered[0]
+        self.assertLess(y, 75)
+        self.assertGreater(b, 121)
+        self.assertEqual(mask.shape, (b-y, a-x))
+        self.assertEqual(line_map.shape, mask.shape)
+        self.assertEqual(len(ocr._row_centers(mask, line_map)), 2)
+
     def assert_recognized(self, language, expected):
         page = raster_page(language)
         with patch("socket.socket.connect", side_effect=AssertionError("Unexpected network access")):

@@ -12,13 +12,13 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def save(work, source, output, font):
+def save(work, source, output, font, series_name=""):
     path = available_path(output.with_suffix(".mova"))
     identity = json.loads((work / "identity.json").read_text())
     if digest(source) != identity[0]:
         raise ValueError("Оригінал змінився. Перевірте файл.")
     info = {"version": 1, "source": source.name, "output": output.name,
-            "result_hash": digest(output), "font": font, "identity": identity}
+            "result_hash": digest(output), "font": font, "identity": identity, "series": series_name}
     with ZipFile(path, "x", ZIP_DEFLATED, compresslevel=2) as z:
         z.writestr("session.json", json.dumps(info, ensure_ascii=False))
         for page in work.glob("*.json"):
@@ -31,7 +31,7 @@ def restore(path, work, choose):
     def locate(name, signature, title):
         if not isinstance(name, str) or not name.lower().endswith(".pdf") or any(c in name for c in "/\\:"):
             raise ValueError("Некоректна назва PDF у проєкті.")
-        for folder in (path.parent, Path(__file__).resolve().parent):
+        for folder in (path.parent, path.parent.parent, Path(__file__).resolve().parent):
             candidate = folder / name
             if candidate.is_file() and digest(candidate) == signature:
                 return candidate
@@ -78,4 +78,6 @@ def restore(path, work, choose):
                 empty += int(active == 0)
                 (work / name).write_bytes(content)
         (work / "identity.json").write_text(json.dumps(info["identity"]))
+        if isinstance(info.get("series"), str) and info["series"]:
+            (work / "series.txt").write_text(info["series"], "utf-8")
         return source, output, lang, edge, pages, info["font"], count, empty

@@ -22,6 +22,10 @@ _DIALOGUE = {
         "let's go": "Ходімо", "thank you": "Дякую", "thanks": "Дякую",
         "you're welcome": "Будь ласка", "what's your name": "Як тебе звати",
         "good night": "На добраніч", "good morning": "Доброго ранку",
+        "mom": "Мамо", "mommy": "Матусю", "dad": "Тату", "daddy": "Татусю",
+        "i know": "Я знаю", "i don't know": "Не знаю", "i'm sorry": "Вибач",
+        "are you okay": "З тобою все гаразд", "are you all right": "З тобою все гаразд",
+        "see you": "Побачимося", "see you tomorrow": "До завтра", "thanks a lot": "Дуже дякую",
     },
     "ja": {
         "こんにちは": "Привіт", "こんばんは": "Добрий вечір", "おはよう": "Доброго ранку",
@@ -109,7 +113,8 @@ def _sentences(text: str, language: str) -> list[str]:
 
 
 def _ending(text: str) -> str:
-    suffix = text[len(text.rstrip(".?!。")):]
+    suffix = text[len(text.rstrip(".?!。…！？")):]
+    suffix = suffix.replace("！", "!").replace("？", "?")
     return suffix.replace("。", ".").replace("...", "…")
 
 
@@ -118,11 +123,13 @@ def _short(text: str, language: str) -> str | None:
         return text
     phrases = _DIALOGUE[language]
     key = text.casefold()
+    if language == "en":
+        key = key.replace("’", "'")
     if language == "ru":
         key = key.replace("ё", "е")
     if key in phrases:
         return phrases[key]
-    match = phrases.get(key.rstrip(".?!。"))
+    match = phrases.get(key.rstrip(".?!。…！？"))
     return match + _ending(text) if match else None
 
 

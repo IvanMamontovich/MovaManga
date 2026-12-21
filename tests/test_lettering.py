@@ -10,6 +10,62 @@ import lettering as lt
 
 
 class LetteringTests(unittest.TestCase):
+    def test_short_reply_grows_past_small_detected_strokes(self):
+        image = Image.new("RGB", (150, 165), "#918398")
+        draw = ImageDraw.Draw(image)
+        draw.ellipse((26, 20, 124, 145), fill="white", outline="black", width=4)
+        paper = np.array(image)
+        draw.text((75, 83), "WHAT?", fill="black", font=ImageFont.truetype("arialbd.ttf", 10),
+                  anchor="mm")
+        result = lt.typeset(image, [dict(box=[40, 56, 110, 109], translation="Що?")])
+        ink = np.any(np.asarray(result) != paper, axis=-1)
+        rows, cols = np.where(ink)
+        self.assertGreater(np.ptp(rows), 20)
+        self.assertGreater(np.ptp(cols), 45)
+        self.assertTrue(np.all(paper[ink] == 255))
+
+    def test_red_word_wraps_inside_a_narrow_gradient(self):
+        canvas = np.full((150, 130, 3), 255, np.uint8)
+        canvas[:, :, 2] = np.linspace(20, 250, 150)[:, None]
+        # Both outlines stray slightly inside the OCR rectangle.
+        canvas[:, :30] = canvas[:, 100:] = (28, 15, 12)
+        for y in (45, 80):
+            for x in range(38, 94, 14):
+                canvas[y:y+18, x:x+7] = [224, 50, 35]
+        mask = (canvas[18:130, 26:104, 1] == 50).astype(np.uint8) * 255
+        region = dict(box=[26, 18, 104, 130], mask=mask, translation="Покарання")
+        result = np.asarray(lt.typeset(Image.fromarray(canvas), [region]))
+        np.testing.assert_array_equal(result[:, :30], canvas[:, :30])
+        np.testing.assert_array_equal(result[:, 100:], canvas[:, 100:])
+        red = (result[:, :, 0] > 150) & (result[:, :, 1] < 110)
+        rows = np.flatnonzero(red.any(axis=1))
+        lines = np.split(rows, np.flatnonzero(np.diff(rows) > 1) + 1)
+        self.assertEqual(len(lines), 2)
+        self.assertGreaterEqual(min(map(len, lines)), 13)
+
+    def test_wrap_whole_words_before_splitting_or_shrinking(self):
+        face = lt._face("comic", {}, True)
+        def fit(text, w, h):
+            return lt._fit(text, face, [(0, 0, w, h)], 78, outlined=True)[:2]
+
+        self.assertEqual(fit("Покарання чекає", 160, 128)[1], ["Покарання", "чекає"])
+        self.assertEqual(fit("Покарання", 205, 110)[1], ["Покарання"])
+        size, lines = fit("Покарання", 65, 105)
+        self.assertEqual(lines, ["Пока-", "рання"])
+        self.assertGreater(size, 18)
+        small, lines = fit("Покарання", 65, 14)
+        self.assertEqual(lines, ["Покарання"])
+        self.assertGreater(size, 1.5 * small)
+        self.assertEqual(fit("будь-який", 75, 105)[1], ["будь-", "який"])
+
+    def test_ukrainian_breaks_keep_letters_together(self):
+        for word, pair in [("Районний", "йо"), ("Насолоджуйся", "дж"),
+                           ("Доньці", "нь"), ("Комп’ютерний", "п’")]:
+            cuts = list(lt._hyphens(word))
+            self.assertTrue(cuts)
+            self.assertNotIn(word.index(pair) + 1, cuts)
+            self.assertTrue(all(2 <= cut <= len(word) - 2 for cut in cuts))
+
     def test_vertical_column_expands_inside_oval(self):
         image = Image.new("RGB", (380, 500), "#918398")
         draw = ImageDraw.Draw(image)
@@ -91,6 +147,22 @@ class LetteringTests(unittest.TestCase):
                    dict(box=[0, 0, 46, 50], translation="Переклад", enabled=False),
                    dict(box=[0, 0, 46, 50], source="ON AIR", translation="ON AIR")]
         self.assertEqual(lt.typeset(image, regions).tobytes(), image.convert("RGB").tobytes())
+
+    def test_tight_line_recovers_whole_letters_only_on_clear_paper(self):
+        pixels = np.full((150,150,3),255,np.uint8)
+        box = (35,60,115,78)
+        region = dict(mask=np.full((18,80),255,np.uint8),confidence=.60)
+        pixels[55:83,32:118:12] = 0
+        pixels[:,25:27] = 0
+        expanded,mask = lt._pad_line(pixels,region,box,[])
+        self.assertEqual(expanded,(25,50,125,88))
+        self.assertEqual(mask.shape,(38,100))
+        self.assertEqual(lt._pad_line(pixels,region,box,[(45,49,110,56)])[0],box)
+        lt._clean(pixels,expanded,mask)
+        self.assertGreater(pixels[55:83,32:118].min(),245)
+        self.assertEqual(pixels[:,25:27].max(),0)
+        pixels[49:54,:] = 0
+        self.assertEqual(lt._pad_line(pixels,region,box,[])[0],box)
 
     def test_exact_pdf_face_and_ukrainian_coverage(self):
         native = {"family": "ABCDXY+TimesNewRomanPS-BoldItalicMT"}

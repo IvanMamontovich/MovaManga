@@ -6,6 +6,7 @@ import sys
 import traceback
 
 from engine import process, Cancelled, SOURCE_SCRIPTS
+from adaptive import MODES
 
 
 def status(**message):
@@ -22,6 +23,8 @@ def main():
     parser.add_argument("--font", default="auto")
     parser.add_argument("--page", nargs="+", type=int)
     parser.add_argument("--review", action="store_true")
+    parser.add_argument("--mode", choices=MODES, default="fast")
+    parser.add_argument("--series", default="")
     args = parser.parse_args()
     pages = None if not args.page else [i-1 for i in dict.fromkeys(args.page)]
     if pages is not None and min(pages) < 0:
@@ -29,7 +32,7 @@ def main():
     try:
         job = process(args.source, args.output, args.work, args.lang, args.edge, args.font,
                       pages, report=status, cancelled=(args.work / "stop").exists,
-                      review=args.review)
+                      review=args.review, mode=args.mode, series_name=args.series)
     except Cancelled:
         status(cancelled=True)
         return 2

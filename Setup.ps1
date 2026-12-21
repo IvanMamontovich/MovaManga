@@ -28,7 +28,7 @@ try {
     }
     & $python -m pip install --only-binary=:all: --disable-pip-version-check --no-warn-script-location --requirement requirements.txt
     if ($LASTEXITCODE) {throw 'Failed to install local Python packages'}
-    foreach ($installer in @('get_ocr.py','get_translation.py')) {
+    foreach ($installer in @('get_ocr.py','get_translation.py','get_context.py')) {
         & $python $installer
         if ($LASTEXITCODE) {throw "Model setup failed in $installer"}
     }

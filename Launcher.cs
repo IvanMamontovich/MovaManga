@@ -21,8 +21,9 @@ class Launcher
             info.WorkingDirectory = root;
             info.UseShellExecute = false;
             info.Arguments = "app.py";
-            if (args.Length != 0 && File.Exists(args[0]))
-                info.Arguments += " \"" + Path.GetFullPath(args[0]) + "\"";
+            foreach (string file in args)
+                if (File.Exists(file))
+                    info.Arguments += " \"" + Path.GetFullPath(file) + "\"";
             using (var child = Process.Start(info)) {
                 child.WaitForExit();
                 if (child.ExitCode != 0)

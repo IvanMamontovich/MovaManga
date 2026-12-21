@@ -27,12 +27,13 @@ class ProjectTests(unittest.TestCase):
             (work/"identity.json").write_text(json.dumps(identity))
             boxes = [dict(box=[15,15,70,50], source="hello", translation="Привіт")]
             engine.save_page(work/"0.json", (1100,2000), boxes)
-            path = project.save(work, source, result, "comic")
+            path = project.save(work, source, result, "comic", "Серія A")
             out = root/"fresh"
             out.mkdir()
             self.assertEqual(project.restore(path, out, lambda _: None),
                              (source, result, "en", 2000, [0], "comic", 1, 0))
             self.assertEqual(engine.load_page(out/"0.json")[1], boxes)
+            self.assertEqual((out / "series.txt").read_text("utf-8"), "Серія A")
             self.assertNotEqual(path, project.save(work, source, result, "comic"))
             result.write_bytes(source.read_bytes())
             with self.assertRaises(ValueError):
